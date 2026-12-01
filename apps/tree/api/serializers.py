@@ -1,35 +1,17 @@
-from rest_framework.serializers import (
-    ModelSerializer,
-    SerializerMethodField,
-    StringRelatedField,
-)
+from rest_framework import serializers
 
 from apps.tree.models import Employee, Organization
 
 
-class OrganizationSerializer(ModelSerializer):
-    has_children = SerializerMethodField()
-
-    def get_has_children(self, organization: Organization) -> bool:
-        return organization.children.exists()
+class OrganizationNodeSerializer(serializers.ModelSerializer):
+    has_children = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Organization
-        fields = ["id", "name", "has_children", "parent"]
+        fields = ["id", "name", "has_children"]
 
 
-class EmployeeSerializer(ModelSerializer):
-    organization = StringRelatedField()
-
+class EmployeeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Employee
-        fields = ["full_name", "position", "hire_date", "salary", "organization"]
-
-
-class OrganizationHierarchySerializer(ModelSerializer):
-    children = OrganizationSerializer(many=True)
-    employees = EmployeeSerializer(many=True)
-
-    class Meta:
-        model = Organization
-        fields = ["children", "employees"]
+        fields = ["id", "full_name", "position", "hire_date", "salary"]
