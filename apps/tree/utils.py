@@ -1,51 +1,74 @@
-from django_seed import Seed
+from django.db import transaction
+from faker import Faker
 
 from apps.tree.models import Employee, Organization
 
 
-class CreateFakeOrganizationHierarchyService:
-    def __init__(self, num_levels: int, organization_per_level: int, total_employees: int):
-        self.num_levels = num_levels  # Количество уровней
-        self.organizations_per_level = (
-            organization_per_level  # Подразделений на каждом уровне
-        )
-        self.total_employees = total_employees
-        self.fake = Seed.faker(locale="ru-RU", codename="ru-RU")
-        self.organizations = []
+class FakeOrganizationTreeGenerator:
+    """Генерирует оргструктуру и сотрудников пачками (bulk_create).
 
-    def create_organizations(self):
-        level_organizations = [
-            self.create_organization(self.fake.company())
-            for _ in range(self.organizations_per_level)
-        ]
-        self.organizations.extend(level_organizations)
+    Подразделения вставляются по уровням одним запросом на уровень, поля MPTT
+    (lft/rght/tree_id/level) пересчитываются одним rebuild() в конце.
+    Сотрудники вставляются пачками по batch_size.
+    """
 
-        for _ in range(2, self.num_levels + 1):
-            parent_organizations = level_organizations
-            level_organizations = []
-            for parent in parent_organizations:
-                for _ in range(self.organizations_per_level):
-                    organization = self.create_organization(self.fake.company(), parent)
-                    level_organizations.append(organization)
-            self.organizations.extend(level_organizations)
+    def __init__(
+        self,
+        levels: int = 5,
+        per_level: int = 5,
+        employees: int = 50_000,
+        seed: int | None = None,
+        batch_size: int = 5_000,
+    ):
+        self.levels = levels
+        self.per_level = per_level
+        self.employees = employees
+        self.batch_size = batch_size
+        self.fake = Faker("ru_RU")
+        if seed is not None:
+            self.fake.seed_instance(seed)
 
-        print(f"{len(self.organizations)} organizations created.")
+    @transaction.atomic
+    def generate(self) -> tuple[int, int]:
+        organizations = self._create_organizations()
+        employees = self._create_employees([org.pk for org in organizations])
+        return len(organizations), employees
 
-    def create_organization(self, name, parent=None):
-        return Organization.objects.create(name=name, parent=parent)
-
-    def create_employees(self):
-        for _ in range(self.total_employees):
-            Employee.objects.create(
-                full_name=self.fake.name(),
-                position=self.fake.job(),
-                hire_date=self.fake.date_between(start_date="-25y", end_date="today"),
-                salary=self.fake.random.uniform(50000, 500000),
-                organization=self.fake.random.choice(self.organizations),
+    def _create_organizations(self) -> list[Organization]:
+        created: list[Organization] = []
+        parents: list[Organization | None] = [None]
+        for _ in range(self.levels):
+            level = Organization.objects.bulk_create(
+                Organization(
+                    name=self.fake.company(),
+                    parent=parent,
+                    # Временные значения: настоящие поля дерева посчитает rebuild().
+                    lft=0,
+                    rght=0,
+                    tree_id=0,
+                    level=0,
+                )
+                for parent in parents
+                for _ in range(self.per_level)
             )
+            created.extend(level)
+            parents = level
+        Organization.objects.rebuild()
+        return created
 
-        print(f"{self.total_employees} employees created.")
-
-    def generate(self):
-        self.create_organizations()
-        self.create_employees()
+    def _create_employees(self, organization_ids: list[int]) -> int:
+        created = 0
+        while created < self.employees:
+            size = min(self.batch_size, self.employees - created)
+            Employee.objects.bulk_create(
+                Employee(
+                    full_name=self.fake.name(),
+                    position=self.fake.job(),
+                    hire_date=self.fake.date_between(start_date="-25y", end_date="today"),
+                    salary=self.fake.random_int(50_000, 500_000),
+                    organization_id=self.fake.random.choice(organization_ids),
+                )
+                for _ in range(size)
+            )
+            created += size
+        return created

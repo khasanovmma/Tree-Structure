@@ -13,6 +13,11 @@ class Organization(MPTTModel, CreatedUpdatedAbstractModel):
     def __str__(self) -> str:
         return f"{self.name}"
 
+    @property
+    def has_children(self) -> bool:
+        # В MPTT у листа rght = lft + 1, поэтому дочерние узлы видны без запроса в БД.
+        return not self.is_leaf_node()
+
 
 class Employee(CreatedUpdatedAbstractModel):
     full_name = models.CharField(max_length=255)
@@ -22,6 +27,16 @@ class Employee(CreatedUpdatedAbstractModel):
     organization = models.ForeignKey(
         "tree.Organization", on_delete=models.CASCADE, related_name="employees"
     )
+
+    class Meta:
+        ordering = ["full_name", "id"]
+        indexes = [
+            # Список сотрудников отдела с сортировкой по ФИО читается по индексу,
+            # без сортировки всей таблицы.
+            models.Index(
+                fields=["organization", "full_name"], name="employee_org_name_idx"
+            ),
+        ]
 
     def __str__(self):
         return f"{self.full_name}"
